@@ -763,9 +763,9 @@ export default function App() {
       {/* Sidebar */}
       <aside className="w-full md:w-72 bg-slate-900/50 backdrop-blur-xl border-r border-slate-800/50 p-6 flex flex-col gap-8 z-40 md:sticky md:top-0 md:h-screen md:overflow-y-auto custom-scrollbar">
         <div className="flex items-center gap-3">
-          <div className="w-12 h-12 bg-indigo-600 rounded-2xl flex items-center justify-center text-white text-3xl font-black shadow-xl rotate-3 shrink-0">S</div>
+          <div className="w-12 h-12 bg-indigo-600 rounded-2xl flex items-center justify-center text-white text-3xl font-black shadow-xl rotate-3 shrink-0">P</div>
           <div>
-            <h1 className="text-2xl font-black tracking-tighter leading-none">Social<span className="text-indigo-500">Bet</span></h1>
+            <h1 className="text-2xl font-black tracking-tighter leading-none">Paddi<span className="text-indigo-500">bet</span></h1>
             <p className="text-[10px] text-slate-500 font-bold uppercase tracking-widest mt-1">P2P Arena</p>
           </div>
         </div>
@@ -1194,7 +1194,7 @@ export default function App() {
             <div className="grid grid-cols-1 gap-6">
               <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6">
                 <p className="text-[10px] font-black text-slate-500 uppercase mb-2">Support Channels</p>
-                <p className="text-sm font-bold text-slate-200 mb-1">Email: support@socialbet.app</p>
+                <p className="text-sm font-bold text-slate-200 mb-1">Email: support@paddibet.app</p>
                 <p className="text-sm font-bold text-slate-200 mb-1">Phone: +234 800 000 0000</p>
                 <p className="text-sm font-bold text-slate-200">Hours: Mon–Sat, 8:00 AM – 8:00 PM WAT</p>
               </div>
