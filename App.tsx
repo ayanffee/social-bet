@@ -44,6 +44,7 @@ export default function App() {
   const [isInsightLoading, setIsInsightLoading] = useState(false);
   const [showBetModal, setShowBetModal] = useState(false);
   const [showAddCashModal, setShowAddCashModal] = useState(false);
+  const [showRedrawModal, setShowRedrawModal] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [viewSection, setViewSection] = useState<'lobby' | 'active' | 'history'>('lobby');
@@ -55,6 +56,10 @@ export default function App() {
   const [inviteToken, setInviteToken] = useState(() => Math.random().toString(36).slice(2, 10));
   const [inviteCopied, setInviteCopied] = useState(false);
   const [cashAmountDraft, setCashAmountDraft] = useState('1000');
+  const [redrawAmountDraft, setRedrawAmountDraft] = useState('500');
+  const [bankNameDraft, setBankNameDraft] = useState('');
+  const [accountNumberDraft, setAccountNumberDraft] = useState('');
+  const [lastRedrawDetails, setLastRedrawDetails] = useState<{ bankName: string; accountNumber: string } | null>(null);
   const [pushNotifications, setPushNotifications] = useState(true);
   const [preferRealTimeFeed, setPreferRealTimeFeed] = useState(true);
   const [showWinBurst, setShowWinBurst] = useState(false);
@@ -63,10 +68,10 @@ export default function App() {
   const externalLiveIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
-    if (showBetModal || showSettings || showProfile || showAddCashModal) document.body.style.overflow = 'hidden';
+    if (showBetModal || showSettings || showProfile || showAddCashModal || showRedrawModal) document.body.style.overflow = 'hidden';
     else document.body.style.overflow = 'unset';
     return () => { document.body.style.overflow = 'unset'; };
-  }, [showBetModal, showSettings, showProfile, showAddCashModal]);
+  }, [showBetModal, showSettings, showProfile, showAddCashModal, showRedrawModal]);
 
   useEffect(() => {
     if (!showProfile) return;
@@ -368,6 +373,51 @@ export default function App() {
     closeAddCashModal();
   };
 
+  const openRedrawModal = () => {
+    setRedrawAmountDraft('500');
+    setShowRedrawModal(true);
+  };
+
+  const closeRedrawModal = () => {
+    setShowRedrawModal(false);
+  };
+
+  const maskAccountNumber = (accountNumber: string) => {
+    const digitsOnly = accountNumber.replace(/\s+/g, '');
+    if (digitsOnly.length <= 4) return digitsOnly;
+    return `${'*'.repeat(digitsOnly.length - 4)}${digitsOnly.slice(-4)}`;
+  };
+
+  const handleConfirmRedraw = () => {
+    const amount = parseInt(redrawAmountDraft, 10);
+    const bankName = bankNameDraft.trim();
+    const accountNumber = accountNumberDraft.trim();
+
+    if (!bankName) {
+      alert('Enter bank name');
+      return;
+    }
+
+    if (!accountNumber || accountNumber.length < 6) {
+      alert('Enter a valid account number');
+      return;
+    }
+
+    if (isNaN(amount) || amount <= 0) {
+      alert('Enter a valid redraw amount');
+      return;
+    }
+
+    if (amount > user.balance) {
+      alert('Insufficient balance for redraw');
+      return;
+    }
+
+    setUser((prev) => ({ ...prev, balance: prev.balance - amount }));
+    setLastRedrawDetails({ bankName, accountNumber });
+    closeRedrawModal();
+  };
+
   const handleCreateChallenge = () => {
     if (isPlacingBet) return;
     if (!selectedMatch) return;
@@ -502,12 +552,25 @@ export default function App() {
             <span className="text-3xl font-black text-white">${user.balance.toLocaleString()}</span>
             <span className="text-xs text-slate-500">V-COINS</span>
           </div>
-          <button
-            onClick={openAddCashModal}
-            className="mt-4 w-full bg-indigo-600 py-2.5 rounded-xl text-xs font-black hover:bg-indigo-500 transition-colors"
-          >
-            <i className="fa-solid fa-wallet mr-2"></i>Add Cash
-          </button>
+          <div className="mt-4 grid grid-cols-2 gap-2">
+            <button
+              onClick={openAddCashModal}
+              className="bg-indigo-600 py-2.5 rounded-xl text-xs font-black hover:bg-indigo-500 transition-colors"
+            >
+              <i className="fa-solid fa-wallet mr-2"></i>Add Cash
+            </button>
+            <button
+              onClick={openRedrawModal}
+              className="bg-slate-800 py-2.5 rounded-xl text-xs font-black hover:bg-slate-700 transition-colors"
+            >
+              <i className="fa-solid fa-rotate-right mr-2"></i>Redraw
+            </button>
+          </div>
+          {lastRedrawDetails && (
+            <div className="mt-3 text-[10px] text-slate-400 font-bold leading-relaxed">
+              Redraw account: {lastRedrawDetails.bankName} • {maskAccountNumber(lastRedrawDetails.accountNumber)}
+            </div>
+          )}
         </div>
 
         <nav className="flex flex-col gap-2">
@@ -999,6 +1062,50 @@ export default function App() {
               className="mt-5 w-full bg-indigo-600 py-3 rounded-2xl font-black text-sm hover:bg-indigo-500 transition-colors"
             >
               Confirm Top Up
+            </button>
+          </div>
+        </div>
+      )}
+
+      {showRedrawModal && (
+        <div className="fixed inset-0 z-[131] flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-slate-950/90 backdrop-blur-md" onClick={closeRedrawModal}></div>
+          <div className="relative bg-slate-900 border border-slate-800 w-full max-w-md rounded-[2.5rem] shadow-2xl p-8">
+            <div className="flex justify-between items-center mb-6">
+              <h3 className="text-2xl font-black">Request <span className="text-indigo-500">Redraw</span></h3>
+              <button onClick={closeRedrawModal} className="w-10 h-10 rounded-xl bg-slate-800 flex items-center justify-center"><i className="fa-solid fa-x"></i></button>
+            </div>
+
+            <label className="text-[10px] font-black text-slate-500 uppercase block mb-2">Bank Name</label>
+            <input
+              type="text"
+              value={bankNameDraft}
+              onChange={(e) => setBankNameDraft(e.target.value)}
+              className="w-full mb-4 bg-slate-950 border-2 border-slate-800 rounded-2xl py-3 px-4 text-sm font-black text-white focus:outline-none focus:border-indigo-600"
+            />
+
+            <label className="text-[10px] font-black text-slate-500 uppercase block mb-2">Account Number</label>
+            <input
+              type="text"
+              value={accountNumberDraft}
+              onChange={(e) => setAccountNumberDraft(e.target.value)}
+              className="w-full mb-4 bg-slate-950 border-2 border-slate-800 rounded-2xl py-3 px-4 text-sm font-black text-white focus:outline-none focus:border-indigo-600"
+            />
+
+            <label className="text-[10px] font-black text-slate-500 uppercase block mb-2">Redraw Amount</label>
+            <input
+              type="number"
+              min="1"
+              value={redrawAmountDraft}
+              onChange={(e) => setRedrawAmountDraft(e.target.value)}
+              className="w-full bg-slate-950 border-2 border-slate-800 rounded-2xl py-3 px-4 text-lg font-black text-white focus:outline-none focus:border-indigo-600"
+            />
+
+            <button
+              onClick={handleConfirmRedraw}
+              className="mt-5 w-full bg-indigo-600 py-3 rounded-2xl font-black text-sm hover:bg-indigo-500 transition-colors"
+            >
+              Confirm Redraw
             </button>
           </div>
         </div>

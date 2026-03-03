@@ -118,10 +118,10 @@ export const MOCK_MATCHES: Match[] = [
   {
     id: 'm8',
     sport: 'Volleyball',
-    homeTeam: 'Brazil',
-    awayTeam: 'Italy',
-    homeLogo: 'https://api.dicebear.com/7.x/identicon/svg?seed=BrazilVolleyball',
-    awayLogo: 'https://api.dicebear.com/7.x/identicon/svg?seed=ItalyVolleyball',
+    homeTeam: '🇧🇷 Brazil',
+    awayTeam: '🇮🇹 Italy',
+    homeLogo: 'https://flagcdn.com/br.svg',
+    awayLogo: 'https://flagcdn.com/it.svg',
     startTime: 'Live Now',
     odds: { home: 1.75, away: 2.1 },
     status: 'live'
