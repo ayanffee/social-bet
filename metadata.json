@@ -1,0 +1,8 @@
+{
+  "name": "SocialBet - Friendly Sports Betting",
+  "description": "A sleek, social betting platform where friends can wager on match outcomes using virtual currency, featuring AI-powered match analysis and live insights.",
+  "requestFramePermissions": [
+    "camera",
+    "microphone"
+  ]
+}
