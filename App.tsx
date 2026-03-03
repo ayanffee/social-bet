@@ -1,6 +1,6 @@
 
 import React, { useState, useEffect, useRef } from 'react';
-import { MOCK_MATCHES, INITIAL_USER, OPEN_CHALLENGES } from './constants.tsx';
+import { MOCK_MATCHES, INITIAL_USER, OPEN_CHALLENGES, MOCK_FRIENDS } from './constants.tsx';
 import { Match, User, Challenge, AIInsight, LiveSnapshot } from './types.ts';
 import { getMatchInsight } from './services/geminiService.ts';
 import { fetchExternalLiveSnapshots } from './services/liveMatchService.ts';
@@ -23,6 +23,19 @@ const Badge = ({ status }: { status: string }) => {
 };
 
 export default function App() {
+  type FriendContact = {
+    id: string;
+    name: string;
+    avatar: string;
+    addedAt: number;
+  };
+
+  type InvitePayload = {
+    ref: string;
+    name: string;
+    invite: string;
+  };
+
   type GlitterPiece = {
     id: string;
     left: string;
@@ -45,9 +58,12 @@ export default function App() {
   const [showBetModal, setShowBetModal] = useState(false);
   const [showAddCashModal, setShowAddCashModal] = useState(false);
   const [showRedrawModal, setShowRedrawModal] = useState(false);
+  const [showDuelInviteModal, setShowDuelInviteModal] = useState(false);
+  const [duelInviteTargetId, setDuelInviteTargetId] = useState<string | null>(null);
+  const [showIncomingInviteModal, setShowIncomingInviteModal] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
-  const [viewSection, setViewSection] = useState<'lobby' | 'active' | 'history'>('lobby');
+  const [viewSection, setViewSection] = useState<'lobby' | 'active' | 'history' | 'friends' | 'contact'>('lobby');
   const [isPlacingBet, setIsPlacingBet] = useState(false);
   const [pendingChallengeId, setPendingChallengeId] = useState<string | null>(null);
   const [liveSnapshots, setLiveSnapshots] = useState<Record<string, LiveSnapshot>>({});
@@ -55,11 +71,21 @@ export default function App() {
   const [displayNameDraft, setDisplayNameDraft] = useState(user.name);
   const [inviteToken, setInviteToken] = useState(() => Math.random().toString(36).slice(2, 10));
   const [inviteCopied, setInviteCopied] = useState(false);
+  const [friendLinkDraft, setFriendLinkDraft] = useState('');
+  const [incomingInvite, setIncomingInvite] = useState<InvitePayload | null>(null);
+  const [friends, setFriends] = useState<FriendContact[]>(
+    MOCK_FRIENDS.map((friend) => ({
+      ...friend,
+      addedAt: Date.now(),
+    }))
+  );
   const [cashAmountDraft, setCashAmountDraft] = useState('1000');
   const [redrawAmountDraft, setRedrawAmountDraft] = useState('500');
   const [bankNameDraft, setBankNameDraft] = useState('');
   const [accountNumberDraft, setAccountNumberDraft] = useState('');
   const [lastRedrawDetails, setLastRedrawDetails] = useState<{ bankName: string; accountNumber: string } | null>(null);
+  const [contactSubject, setContactSubject] = useState('');
+  const [contactMessage, setContactMessage] = useState('');
   const [pushNotifications, setPushNotifications] = useState(true);
   const [preferRealTimeFeed, setPreferRealTimeFeed] = useState(true);
   const [showWinBurst, setShowWinBurst] = useState(false);
@@ -67,17 +93,74 @@ export default function App() {
   const insightRequestIdRef = useRef(0);
   const externalLiveIdsRef = useRef<Set<string>>(new Set());
 
+  const extractInviteFromUrl = (rawUrl: string): InvitePayload | null => {
+    try {
+      const parsed = new URL(rawUrl, window.location.origin);
+      const ref = parsed.searchParams.get('ref')?.trim() || '';
+      const name = parsed.searchParams.get('name')?.trim() || '';
+      const invite = parsed.searchParams.get('invite')?.trim() || '';
+      if (!ref || !invite) return null;
+      return {
+        ref,
+        name: name || 'Friend',
+        invite,
+      };
+    } catch {
+      return null;
+    }
+  };
+
+  const clearInviteQueryFromLocation = () => {
+    const basePath = window.location.pathname === '/add-friend' ? '/' : window.location.pathname;
+    window.history.replaceState({}, '', basePath);
+  };
+
+  const addFriendIfValid = (payload: InvitePayload): boolean => {
+    if (payload.ref === user.id) {
+      alert('You cannot add yourself as a friend.');
+      return false;
+    }
+
+    const alreadyAdded = friends.some((friend) => friend.id === payload.ref);
+    if (alreadyAdded) {
+      alert('This friend is already in your list.');
+      return false;
+    }
+
+    setFriends((prev) => [
+      {
+        id: payload.ref,
+        name: decodeURIComponent(payload.name),
+        avatar: `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(payload.name)}`,
+        addedAt: Date.now(),
+      },
+      ...prev,
+    ]);
+    return true;
+  };
+
   useEffect(() => {
-    if (showBetModal || showSettings || showProfile || showAddCashModal || showRedrawModal) document.body.style.overflow = 'hidden';
+    if (showBetModal || showSettings || showProfile || showAddCashModal || showRedrawModal || showIncomingInviteModal || showDuelInviteModal) document.body.style.overflow = 'hidden';
     else document.body.style.overflow = 'unset';
     return () => { document.body.style.overflow = 'unset'; };
-  }, [showBetModal, showSettings, showProfile, showAddCashModal, showRedrawModal]);
+  }, [showBetModal, showSettings, showProfile, showAddCashModal, showRedrawModal, showIncomingInviteModal, showDuelInviteModal]);
 
   useEffect(() => {
     if (!showProfile) return;
     setDisplayNameDraft(user.name);
     setInviteCopied(false);
   }, [showProfile, user.name]);
+
+  useEffect(() => {
+    const payload = extractInviteFromUrl(window.location.href);
+    if (!payload) return;
+    if (payload.ref === user.id) {
+      clearInviteQueryFromLocation();
+      return;
+    }
+    setIncomingInvite(payload);
+    setShowIncomingInviteModal(true);
+  }, [user.id]);
 
   useEffect(() => {
     setLiveSnapshots(() => {
@@ -233,6 +316,25 @@ export default function App() {
   const hasUnsettledUserDuel = challenges.some(
     (challenge) => challenge.status === 'active' && (challenge.creatorId === user.id || challenge.opponentId === user.id)
   );
+  const getMatchMinute = (matchId: string) => {
+    const snapshot = externalLiveSnapshots[matchId] ?? liveSnapshots[matchId];
+    return snapshot?.minute ?? 0;
+  };
+
+  const isMatchEligibleForDuel = (match: Match | undefined) => {
+    if (!match) return false;
+    if (match.status === 'finished') return false;
+    if (match.status === 'upcoming') return true;
+    return getMatchMinute(match.id) < 75;
+  };
+
+  const openChallengesForLobby = challenges.filter(
+    (challenge) => {
+      if (challenge.status !== 'open' || challenge.creatorId === user.id || challenge.opponentId) return false;
+      const relatedMatch = matches.find((match) => match.id === challenge.matchId);
+      return isMatchEligibleForDuel(relatedMatch);
+    }
+  );
   const userActiveDuels = challenges.filter(
     (challenge) => (challenge.creatorId === user.id || challenge.opponentId === user.id) && challenge.status !== 'completed'
   );
@@ -274,6 +376,10 @@ export default function App() {
   };
 
   const handleOpenChallengeModal = async (match: Match, initialSelection?: 'home' | 'draw' | 'away') => {
+    if (!isMatchEligibleForDuel(match)) {
+      alert('This match is too close to full-time for a new duel. Pick another match.');
+      return;
+    }
     const requestId = ++insightRequestIdRef.current;
     setSelectedMatch(match);
     if (initialSelection) setSelection(initialSelection);
@@ -353,6 +459,68 @@ export default function App() {
     }
   };
 
+  const handleAcceptIncomingInvite = () => {
+    if (!incomingInvite) return;
+    const added = addFriendIfValid(incomingInvite);
+    setShowIncomingInviteModal(false);
+    setIncomingInvite(null);
+    clearInviteQueryFromLocation();
+    if (added) {
+      alert('Friend added successfully.');
+    }
+  };
+
+  const handleDeclineIncomingInvite = () => {
+    setShowIncomingInviteModal(false);
+    setIncomingInvite(null);
+    clearInviteQueryFromLocation();
+  };
+
+  const handleAddFriendFromLink = () => {
+    const payload = extractInviteFromUrl(friendLinkDraft.trim());
+    if (!payload) {
+      alert('Enter a valid invite link.');
+      return;
+    }
+
+    const added = addFriendIfValid(payload);
+    if (!added) return;
+
+    setFriendLinkDraft('');
+    alert('Friend added successfully.');
+  };
+
+  const openDuelInviteModal = (challengeId: string) => {
+    setDuelInviteTargetId(challengeId);
+    setShowDuelInviteModal(true);
+  };
+
+  const closeDuelInviteModal = () => {
+    setShowDuelInviteModal(false);
+    setDuelInviteTargetId(null);
+  };
+
+  const handleInviteFriendToDuel = (friend: FriendContact) => {
+    if (!duelInviteTargetId) return;
+
+    setChallenges((prev) =>
+      prev.map((challenge) =>
+        challenge.id === duelInviteTargetId
+          ? {
+              ...challenge,
+              status: 'active',
+              opponentId: friend.id,
+              opponentName: friend.name,
+              opponentAvatar: friend.avatar,
+            }
+          : challenge
+      )
+    );
+
+    closeDuelInviteModal();
+    alert(`Invite accepted: ${friend.name} joined your duel.`);
+  };
+
   const openAddCashModal = () => {
     setCashAmountDraft('1000');
     setShowAddCashModal(true);
@@ -363,7 +531,7 @@ export default function App() {
   };
 
   const handleAddCash = () => {
-    const amount = parseInt(cashAmountDraft, 10);
+    const amount = parseAmountInput(cashAmountDraft);
     if (isNaN(amount) || amount <= 0) {
       alert('Enter a valid cash amount');
       return;
@@ -388,8 +556,35 @@ export default function App() {
     return `${'*'.repeat(digitsOnly.length - 4)}${digitsOnly.slice(-4)}`;
   };
 
+  const formatNaira = (amount: number) => `₦${amount.toLocaleString()}`;
+
+  const formatNairaWallet = (amount: number) => {
+    if (Math.abs(amount) >= 1_000_000) {
+      const compact = new Intl.NumberFormat('en-NG', {
+        notation: 'compact',
+        maximumFractionDigits: 2,
+      }).format(amount);
+      return `₦${compact}`;
+    }
+    return formatNaira(amount);
+  };
+
+  const parseAmountInput = (value: string): number => {
+    const normalized = value
+      .replace(/₦/g, '')
+      .replace(/,/g, '')
+      .replace(/\s+/g, '')
+      .trim();
+
+    if (!normalized) return NaN;
+
+    const parsed = Number.parseFloat(normalized);
+    if (!Number.isFinite(parsed)) return NaN;
+    return Math.floor(parsed);
+  };
+
   const handleConfirmRedraw = () => {
-    const amount = parseInt(redrawAmountDraft, 10);
+    const amount = parseAmountInput(redrawAmountDraft);
     const bankName = bankNameDraft.trim();
     const accountNumber = accountNumberDraft.trim();
 
@@ -418,15 +613,26 @@ export default function App() {
     closeRedrawModal();
   };
 
+  const handleSendContactMessage = () => {
+    if (!contactSubject.trim() || !contactMessage.trim()) {
+      alert('Please enter both subject and message.');
+      return;
+    }
+
+    alert('Your message has been sent to support.');
+    setContactSubject('');
+    setContactMessage('');
+  };
+
   const handleCreateChallenge = () => {
     if (isPlacingBet) return;
     if (!selectedMatch) return;
-    const amount = parseInt(betAmount, 10);
+    if (selectedMatch.status === 'finished') return alert('This match is already finished.');
+    const amount = parseAmountInput(betAmount);
     if (isNaN(amount) || amount <= 0) return alert("Enter valid amount");
     if (amount > user.balance) return alert("Insufficient funds");
 
     setIsPlacingBet(true);
-    setViewSection('active');
     setTimeout(() => {
       const newChallenge: Challenge = {
         id: Math.random().toString(36).substr(2, 9),
@@ -443,6 +649,7 @@ export default function App() {
       };
       setChallenges((prev) => [newChallenge, ...prev]);
       setUser((prev) => ({ ...prev, balance: prev.balance - amount }));
+      setViewSection('active');
       setIsPlacingBet(false);
       closeBetModal();
       setBetAmount('500');
@@ -454,19 +661,36 @@ export default function App() {
     if (isPlacingBet) return;
     if (challenge.status !== 'open') return;
     if (challenge.creatorId === user.id) return;
+    const relatedMatch = matches.find((match) => match.id === challenge.matchId);
+    if (!isMatchEligibleForDuel(relatedMatch)) return alert('This duel can no longer be accepted.');
     if (user.balance < challenge.stake) return alert("Insufficient funds to match this stake!");
     
     setIsPlacingBet(true);
     setPendingChallengeId(challenge.id);
-    setViewSection('active');
     setTimeout(() => {
-      const updatedChallenges = challenges.map(c => 
-        c.id === challenge.id 
-          ? { ...c, status: 'active' as const, opponentId: user.id, opponentName: user.name, opponentAvatar: user.avatar } 
-          : c
+      let accepted = false;
+      setChallenges((prevChallenges) =>
+        prevChallenges.map((existingChallenge) => {
+          if (existingChallenge.id !== challenge.id) return existingChallenge;
+          if (existingChallenge.status !== 'open' || existingChallenge.opponentId) return existingChallenge;
+          accepted = true;
+          return {
+            ...existingChallenge,
+            status: 'active',
+            opponentId: user.id,
+            opponentName: user.name,
+            opponentAvatar: user.avatar,
+          };
+        })
       );
-      setChallenges(updatedChallenges);
-      setUser((prev) => ({ ...prev, balance: prev.balance - challenge.stake }));
+
+      if (accepted) {
+        setUser((prev) => ({ ...prev, balance: prev.balance - challenge.stake }));
+        setViewSection('active');
+      } else {
+        alert('This duel is no longer available.');
+      }
+
       setIsPlacingBet(false);
       setPendingChallengeId(null);
     }, 800);
@@ -535,9 +759,9 @@ export default function App() {
   }, [matches, externalLiveSnapshots, liveSnapshots, user.id]);
 
   return (
-    <div className="min-h-screen bg-slate-950 flex flex-col md:flex-row text-slate-100 overflow-x-hidden">
+    <div className="min-h-screen md:h-screen bg-slate-950 flex flex-col md:flex-row text-slate-100 overflow-x-hidden md:overflow-hidden">
       {/* Sidebar */}
-      <aside className="w-full md:w-72 bg-slate-900/50 backdrop-blur-xl border-r border-slate-800/50 p-6 flex flex-col gap-8 z-40 md:sticky md:top-0 md:h-screen">
+      <aside className="w-full md:w-72 bg-slate-900/50 backdrop-blur-xl border-r border-slate-800/50 p-6 flex flex-col gap-8 z-40 md:sticky md:top-0 md:h-screen md:overflow-y-auto custom-scrollbar">
         <div className="flex items-center gap-3">
           <div className="w-12 h-12 bg-indigo-600 rounded-2xl flex items-center justify-center text-white text-3xl font-black shadow-xl rotate-3 shrink-0">S</div>
           <div>
@@ -549,8 +773,12 @@ export default function App() {
         <div className="bg-slate-950/50 rounded-3xl p-5 border border-slate-800/50">
           <span className="text-xs text-slate-500 font-bold uppercase mb-2 block">Your Wallet</span>
           <div className="flex items-baseline gap-1">
-            <span className="text-3xl font-black text-white">${user.balance.toLocaleString()}</span>
-            <span className="text-xs text-slate-500">V-COINS</span>
+            <span
+              className="block max-w-full overflow-hidden text-ellipsis whitespace-nowrap text-[clamp(1.35rem,2.8vw,2.2rem)] font-black text-white"
+              title={formatNaira(user.balance)}
+            >
+              {formatNairaWallet(user.balance)}
+            </span>
           </div>
           <div className="mt-4 grid grid-cols-2 gap-2">
             <button
@@ -576,23 +804,29 @@ export default function App() {
         <nav className="flex flex-col gap-2">
           <button
             onClick={() => {
-              if (hasUnsettledUserDuel) {
-                setViewSection('active');
-                return;
-              }
               setActiveTab('All');
               setViewSection('lobby');
             }}
-            disabled={hasUnsettledUserDuel}
-            className={`flex items-center gap-3 px-5 py-4 rounded-2xl transition-all ${viewSection === 'lobby' ? 'bg-indigo-600 text-white shadow-lg' : 'text-slate-400 hover:bg-slate-800'} disabled:opacity-60 disabled:cursor-not-allowed`}
+            className={`flex items-center gap-3 px-5 py-4 rounded-2xl transition-all ${viewSection === 'lobby' ? 'bg-indigo-600 text-white shadow-lg' : 'text-slate-400 hover:bg-slate-800'}`}
           >
             <i className="fa-solid fa-fire text-lg"></i><span className="font-bold">Duel Lobby</span>
+            {openChallengesForLobby.length > 0 && (
+              <span className="ml-auto text-[10px] font-black bg-red-500 text-white px-2 py-0.5 rounded-full animate-pulse">
+                {openChallengesForLobby.length}
+              </span>
+            )}
           </button>
           <button onClick={() => setViewSection('active')} className={`flex items-center gap-3 px-5 py-4 rounded-2xl transition-all ${viewSection === 'active' ? 'bg-indigo-600 text-white shadow-lg' : 'text-slate-400 hover:bg-slate-800'}`}>
             <i className="fa-solid fa-swords text-lg"></i><span className="font-bold">Active Duels</span>
           </button>
+          <button onClick={() => setViewSection('friends')} className={`flex items-center gap-3 px-5 py-4 rounded-2xl transition-all ${viewSection === 'friends' ? 'bg-indigo-600 text-white shadow-lg' : 'text-slate-400 hover:bg-slate-800'}`}>
+            <i className="fa-solid fa-user-group text-lg"></i><span className="font-bold">Friends</span>
+          </button>
           <button onClick={() => setViewSection('history')} className={`flex items-center gap-3 px-5 py-4 rounded-2xl transition-all ${viewSection === 'history' ? 'bg-indigo-600 text-white shadow-lg' : 'text-slate-400 hover:bg-slate-800'}`}>
             <i className="fa-solid fa-clock-rotate-left text-lg"></i><span className="font-bold">History</span>
+          </button>
+          <button onClick={() => setViewSection('contact')} className={`flex items-center gap-3 px-5 py-4 rounded-2xl transition-all ${viewSection === 'contact' ? 'bg-indigo-600 text-white shadow-lg' : 'text-slate-400 hover:bg-slate-800'}`}>
+            <i className="fa-solid fa-headset text-lg"></i><span className="font-bold">Custmer Care</span>
           </button>
           <button onClick={openSettingsModal} className="flex items-center gap-3 px-5 py-4 rounded-2xl transition-all text-slate-400 hover:bg-slate-800">
             <i className="fa-solid fa-sliders text-lg"></i><span className="font-bold">Settings</span>
@@ -613,13 +847,13 @@ export default function App() {
       </aside>
 
       {/* Main Content */}
-      <main className="flex-1 overflow-y-auto h-screen custom-scrollbar p-6 md:p-10">
+      <main className="flex-1 p-6 md:p-10 md:h-screen md:overflow-y-auto custom-scrollbar min-h-0">
         {viewSection === 'lobby' ? (
           <>
             <section className="mb-12">
               <h2 className="text-4xl font-black mb-6 tracking-tight">Open <span className="text-indigo-500">Challenges</span></h2>
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                {challenges.filter(c => c.status === 'open' && c.creatorId !== user.id).map(challenge => {
+                {openChallengesForLobby.map(challenge => {
                   const match = matches.find(m => m.id === challenge.matchId);
                   return (
                     <div key={challenge.id} className="bg-slate-900/60 border border-slate-800 rounded-[2rem] p-6 hover:border-indigo-500/50 transition-all flex flex-col gap-4 shadow-xl">
@@ -637,7 +871,7 @@ export default function App() {
                       </div>
                       <div className="bg-slate-950 rounded-2xl p-4 text-center border border-slate-800/50">
                         <p className="text-[10px] text-slate-500 font-black uppercase mb-1">Matching Stake</p>
-                        <p className="text-2xl font-black text-indigo-400">${challenge.stake.toLocaleString()}</p>
+                        <p className="text-2xl font-black text-indigo-400">{formatNaira(challenge.stake)}</p>
                       </div>
                       <button 
                         onClick={() => handleAcceptChallenge(challenge)}
@@ -650,9 +884,9 @@ export default function App() {
                   );
                 })}
               </div>
-              {challenges.filter(c => c.status === 'open' && c.creatorId !== user.id).length === 0 && (
+              {openChallengesForLobby.length === 0 && (
                 <div className="mt-6 bg-slate-900/40 border border-slate-800 rounded-3xl p-6 text-center text-slate-400 font-bold">
-                  No open challenges available right now.
+                  No current bets at the moment. Check back shortly for new duels.
                 </div>
               )}
             </section>
@@ -672,53 +906,52 @@ export default function App() {
             </header>
 
             <section className="grid grid-cols-1 xl:grid-cols-2 gap-8 pb-10">
-              {filteredMatches.map(match => (
-                <div key={match.id} className="bg-slate-900/40 border border-slate-800/50 rounded-[2.5rem] p-8 hover:bg-slate-900/60 transition-all group overflow-hidden shadow-2xl">
-                  {(() => {
-                    const liveSnapshot = externalLiveSnapshots[match.id] ?? liveSnapshots[match.id];
-                    const isExternalLive = Boolean(externalLiveSnapshots[match.id]);
+              {filteredMatches.map(match => {
+                const liveSnapshot = externalLiveSnapshots[match.id] ?? liveSnapshots[match.id];
+                const isExternalLive = Boolean(externalLiveSnapshots[match.id]);
+                const canCreateDuel = isMatchEligibleForDuel(match);
 
-                    return (
-                  <div className="flex items-center justify-between mb-5">
-                    <Badge status={match.status} />
-                    {match.status === 'live' && liveSnapshot ? (
-                      <div className="text-right">
-                        <p className="text-sm font-black text-red-400">{liveSnapshot.minute}' LIVE {isExternalLive ? '• REAL' : '• SIM'}</p>
-                        <p className="text-xs font-bold text-slate-400">
-                          {match.homeTeam} {liveSnapshot.homeScore} - {liveSnapshot.awayScore} {match.awayTeam}
-                        </p>
+                return (
+                  <div key={match.id} className="bg-slate-900/40 border border-slate-800/50 rounded-[2.5rem] p-8 hover:bg-slate-900/60 transition-all group overflow-hidden shadow-2xl">
+                    <div className="flex items-center justify-between mb-5">
+                      <Badge status={match.status} />
+                      {match.status === 'live' && liveSnapshot ? (
+                        <div className="text-right">
+                          <p className="text-sm font-black text-red-400">{liveSnapshot.minute}' LIVE {isExternalLive ? '• REAL' : '• SIM'}</p>
+                          <p className="text-xs font-bold text-slate-400">
+                            {match.homeTeam} {liveSnapshot.homeScore} - {liveSnapshot.awayScore} {match.awayTeam}
+                          </p>
+                        </div>
+                      ) : match.status === 'finished' && liveSnapshot ? (
+                        <div className="text-right">
+                          <p className="text-sm font-black text-slate-300">FINAL</p>
+                          <p className="text-xs font-bold text-slate-400">
+                            {match.homeTeam} {liveSnapshot.homeScore} - {liveSnapshot.awayScore} {match.awayTeam}
+                          </p>
+                        </div>
+                      ) : (
+                        <p className="text-xs font-bold text-slate-500 uppercase">{match.startTime}</p>
+                      )}
+                    </div>
+                    <div className="flex justify-between items-center mb-10">
+                      <div className="flex flex-col items-center gap-2 w-[40%]">
+                        <img src={match.homeLogo} className="w-16 h-16 object-contain mb-2" />
+                        <h3 className="text-sm font-black text-center">{match.homeTeam}</h3>
+                        <button disabled={!canCreateDuel} onClick={() => handleOpenChallengeModal(match, 'home')} className="w-full py-3 bg-slate-800 hover:bg-indigo-600 rounded-xl text-xs font-black transition-all disabled:opacity-50 disabled:cursor-not-allowed">Pick Winner</button>
                       </div>
-                    ) : match.status === 'finished' && liveSnapshot ? (
-                      <div className="text-right">
-                        <p className="text-sm font-black text-slate-300">FINAL</p>
-                        <p className="text-xs font-bold text-slate-400">
-                          {match.homeTeam} {liveSnapshot.homeScore} - {liveSnapshot.awayScore} {match.awayTeam}
-                        </p>
+                      <div className="flex flex-col items-center gap-2">
+                        <div className="w-10 h-10 rounded-full bg-slate-800 flex items-center justify-center text-slate-600 text-[10px] font-black">VS</div>
+                        {match.odds.draw && <button disabled={!canCreateDuel} onClick={() => handleOpenChallengeModal(match, 'draw')} className="px-4 py-2 bg-slate-950/50 hover:bg-slate-800 rounded-lg text-[10px] font-black text-slate-500 disabled:opacity-50 disabled:cursor-not-allowed">Pick Draw</button>}
                       </div>
-                    ) : (
-                      <p className="text-xs font-bold text-slate-500 uppercase">{match.startTime}</p>
-                    )}
-                  </div>
-                    );
-                  })()}
-                  <div className="flex justify-between items-center mb-10">
-                    <div className="flex flex-col items-center gap-2 w-[40%]">
-                      <img src={match.homeLogo} className="w-16 h-16 object-contain mb-2" />
-                      <h3 className="text-sm font-black text-center">{match.homeTeam}</h3>
-                      <button onClick={() => handleOpenChallengeModal(match, 'home')} className="w-full py-3 bg-slate-800 hover:bg-indigo-600 rounded-xl text-xs font-black transition-all">Pick Winner</button>
-                    </div>
-                    <div className="flex flex-col items-center gap-2">
-                      <div className="w-10 h-10 rounded-full bg-slate-800 flex items-center justify-center text-slate-600 text-[10px] font-black">VS</div>
-                      {match.odds.draw && <button onClick={() => handleOpenChallengeModal(match, 'draw')} className="px-4 py-2 bg-slate-950/50 hover:bg-slate-800 rounded-lg text-[10px] font-black text-slate-500">Pick Draw</button>}
-                    </div>
-                    <div className="flex flex-col items-center gap-2 w-[40%]">
-                      <img src={match.awayLogo} className="w-16 h-16 object-contain mb-2" />
-                      <h3 className="text-sm font-black text-center">{match.awayTeam}</h3>
-                      <button onClick={() => handleOpenChallengeModal(match, 'away')} className="w-full py-3 bg-slate-800 hover:bg-indigo-600 rounded-xl text-xs font-black transition-all">Pick Winner</button>
+                      <div className="flex flex-col items-center gap-2 w-[40%]">
+                        <img src={match.awayLogo} className="w-16 h-16 object-contain mb-2" />
+                        <h3 className="text-sm font-black text-center">{match.awayTeam}</h3>
+                        <button disabled={!canCreateDuel} onClick={() => handleOpenChallengeModal(match, 'away')} className="w-full py-3 bg-slate-800 hover:bg-indigo-600 rounded-xl text-xs font-black transition-all disabled:opacity-50 disabled:cursor-not-allowed">Pick Winner</button>
+                      </div>
                     </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </section>
           </>
         ) : viewSection === 'active' ? (
@@ -727,11 +960,9 @@ export default function App() {
               <h2 className="text-4xl font-black tracking-tight">Active <span className="text-indigo-500">Duels</span></h2>
               <button
                 onClick={() => {
-                  if (hasUnsettledUserDuel) return;
                   setViewSection('lobby');
                 }}
-                disabled={hasUnsettledUserDuel}
-                className="text-sm font-bold text-slate-400 hover:text-white flex items-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed"
+                className="text-sm font-bold text-slate-400 hover:text-white flex items-center gap-2"
               >
                 <i className="fa-solid fa-arrow-left"></i> Lobby
               </button>
@@ -748,7 +979,7 @@ export default function App() {
                    <div key={c.id} className="bg-slate-900 border border-slate-800 p-8 rounded-[2.5rem] relative overflow-hidden group">
                      <div className="flex items-center justify-between mb-8">
                        <Badge status={c.status} />
-                       <span className="text-xl font-black text-green-400">${c.pot.toLocaleString()} Pot</span>
+                       <span className="text-xl font-black text-green-400">{formatNaira(c.pot)} Pot</span>
                      </div>
                      <div className="flex items-center justify-between mb-8">
                         <div className="flex flex-col items-center gap-2 flex-1">
@@ -767,6 +998,20 @@ export default function App() {
                           <span className="text-[10px] font-bold text-slate-500 uppercase">Opposite Outcome</span>
                         </div>
                      </div>
+                     {c.status === 'open' && !c.opponentId && (
+                      <div className="mb-4 bg-amber-500/10 border border-amber-500/30 rounded-xl p-3 text-center">
+                        <p className="text-[10px] font-black text-amber-300 uppercase">Open Duel</p>
+                        <p className="text-xs font-bold text-amber-200 mt-1">No opponent joined this duel yet.</p>
+                      </div>
+                     )}
+                     {c.status === 'open' && c.creatorId === user.id && !c.opponentId && (
+                      <button
+                        onClick={() => openDuelInviteModal(c.id)}
+                        className="mb-4 w-full bg-indigo-600 py-3 rounded-2xl text-xs font-black hover:bg-indigo-500 transition-colors"
+                      >
+                        <i className="fa-solid fa-user-plus mr-2"></i>Bet with Friend
+                      </button>
+                     )}
                      <div className="bg-slate-950 p-4 rounded-2xl border border-slate-800/50 flex items-center justify-center gap-3">
                         <img src={match?.homeLogo} className="w-6 h-6 object-contain" />
                         <span className="text-xs font-black text-slate-500">vs</span>
@@ -782,9 +1027,9 @@ export default function App() {
                           )}
                           <p className={`text-xs font-black mt-1 ${c.winnerId === user.id || (c.result === 'draw' && (c.creatorId === user.id || c.opponentId === user.id)) ? 'text-green-400' : 'text-slate-400'}`}>
                             {c.result === 'draw' && !c.winnerId
-                              ? `You received +$${c.stake.toLocaleString()} refund`
+                              ? `You received +${formatNaira(c.stake)} refund`
                               : c.winnerId === user.id
-                                ? `You won +$${c.pot.toLocaleString()}`
+                                ? `You won +${formatNaira(c.pot)}`
                                 : 'Payout sent to opponent'}
                           </p>
                         </div>
@@ -799,7 +1044,7 @@ export default function App() {
               </div>
             )}
           </section>
-        ) : (
+        ) : viewSection === 'history' ? (
           <section className="max-w-5xl mx-auto pb-10">
             <header className="flex items-center justify-between mb-10">
               <h2 className="text-4xl font-black tracking-tight">Duel <span className="text-indigo-500">History</span></h2>
@@ -817,7 +1062,7 @@ export default function App() {
                   <div key={c.id} className="bg-slate-900 border border-slate-800 p-8 rounded-[2.5rem] relative overflow-hidden group">
                     <div className="flex items-center justify-between mb-8">
                       <Badge status={c.status} />
-                      <span className="text-xl font-black text-green-400">${c.pot.toLocaleString()} Pot</span>
+                      <span className="text-xl font-black text-green-400">{formatNaira(c.pot)} Pot</span>
                     </div>
                     <div className="flex items-center justify-between mb-8">
                       <div className="flex flex-col items-center gap-2 flex-1">
@@ -850,9 +1095,9 @@ export default function App() {
                       )}
                       <p className={`text-xs font-black mt-1 ${c.winnerId === user.id || (c.result === 'draw' && (c.creatorId === user.id || c.opponentId === user.id)) ? 'text-green-400' : 'text-slate-400'}`}>
                         {c.result === 'draw' && !c.winnerId
-                          ? `You received +$${c.stake.toLocaleString()} refund`
+                          ? `You received +${formatNaira(c.stake)} refund`
                           : c.winnerId === user.id
-                            ? `You won +$${c.pot.toLocaleString()}`
+                            ? `You won +${formatNaira(c.pot)}`
                             : 'Payout sent to opponent'}
                       </p>
                     </div>
@@ -865,6 +1110,119 @@ export default function App() {
                 No completed duels yet.
               </div>
             )}
+          </section>
+        ) : viewSection === 'friends' ? (
+          <section className="max-w-4xl mx-auto pb-10">
+            <header className="flex items-center justify-between mb-10">
+              <h2 className="text-4xl font-black tracking-tight"><span className="text-indigo-500">Friends</span></h2>
+              <button
+                onClick={() => setViewSection('lobby')}
+                className="text-sm font-bold text-slate-400 hover:text-white flex items-center gap-2"
+              >
+                <i className="fa-solid fa-arrow-left"></i> Lobby
+              </button>
+            </header>
+
+            <div className="grid grid-cols-1 gap-6">
+              <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6">
+                <p className="text-[10px] font-black text-slate-500 uppercase mb-2">Your Invite Link</p>
+                <p className="text-xs text-slate-300 break-all">{generateInviteLink(user.name, inviteToken)}</p>
+                <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <button
+                    onClick={handleGenerateNewInvite}
+                    className="bg-slate-800 py-3 rounded-xl font-black text-xs hover:bg-slate-700 transition-colors"
+                  >
+                    Generate New Link
+                  </button>
+                  <button
+                    onClick={handleCopyInvite}
+                    className="bg-indigo-600 py-3 rounded-xl font-black text-xs hover:bg-indigo-500 transition-colors"
+                  >
+                    {inviteCopied ? 'Copied!' : 'Copy Link'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6">
+                <p className="text-[10px] font-black text-slate-500 uppercase mb-2">Add Friend Using Link</p>
+                <input
+                  type="text"
+                  value={friendLinkDraft}
+                  onChange={(e) => setFriendLinkDraft(e.target.value)}
+                  placeholder="Paste your friend's invite link"
+                  className="w-full bg-slate-950 border-2 border-slate-800 rounded-2xl py-3 px-4 text-xs font-bold text-white focus:outline-none focus:border-indigo-600"
+                />
+                <button
+                  onClick={handleAddFriendFromLink}
+                  className="mt-3 w-full bg-slate-800 py-3 rounded-xl font-black text-xs hover:bg-slate-700 transition-colors"
+                >
+                  Add Friend
+                </button>
+              </div>
+
+              <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6">
+                <p className="text-[10px] font-black text-slate-500 uppercase mb-3">Friends ({friends.length})</p>
+                <div className="space-y-2 max-h-72 overflow-y-auto custom-scrollbar pr-1">
+                  {friends.map((friend) => (
+                    <div key={friend.id} className="flex items-center gap-3 bg-slate-950 rounded-2xl p-3 border border-slate-800">
+                      <img src={friend.avatar} className="w-10 h-10 rounded-full" />
+                      <div className="min-w-0">
+                        <p className="text-sm font-black truncate">{friend.name}</p>
+                        <p className="text-[10px] text-slate-500 truncate">ID: {friend.id}</p>
+                      </div>
+                    </div>
+                  ))}
+                  {friends.length === 0 && (
+                    <p className="text-xs text-slate-500 font-bold">No friends added yet.</p>
+                  )}
+                </div>
+              </div>
+            </div>
+          </section>
+        ) : (
+          <section className="max-w-4xl mx-auto pb-10">
+            <header className="flex items-center justify-between mb-10">
+              <h2 className="text-4xl font-black tracking-tight"><span className="text-indigo-500">Custmer Care</span></h2>
+              <button
+                onClick={() => setViewSection('lobby')}
+                className="text-sm font-bold text-slate-400 hover:text-white flex items-center gap-2"
+              >
+                <i className="fa-solid fa-arrow-left"></i> Lobby
+              </button>
+            </header>
+
+            <div className="grid grid-cols-1 gap-6">
+              <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6">
+                <p className="text-[10px] font-black text-slate-500 uppercase mb-2">Support Channels</p>
+                <p className="text-sm font-bold text-slate-200 mb-1">Email: support@socialbet.app</p>
+                <p className="text-sm font-bold text-slate-200 mb-1">Phone: +234 800 000 0000</p>
+                <p className="text-sm font-bold text-slate-200">Hours: Mon–Sat, 8:00 AM – 8:00 PM WAT</p>
+              </div>
+
+              <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6">
+                <p className="text-[10px] font-black text-slate-500 uppercase mb-2">Send Message</p>
+                <input
+                  type="text"
+                  value={contactSubject}
+                  onChange={(e) => setContactSubject(e.target.value)}
+                  placeholder="Subject"
+                  className="w-full mb-3 bg-slate-950 border-2 border-slate-800 rounded-2xl py-3 px-4 text-sm font-bold text-white focus:outline-none focus:border-indigo-600"
+                />
+                <textarea
+                  value={contactMessage}
+                  onChange={(e) => setContactMessage(e.target.value)}
+                  placeholder="How can we help you?"
+                  rows={5}
+                  className="w-full bg-slate-950 border-2 border-slate-800 rounded-2xl py-3 px-4 text-sm font-bold text-white focus:outline-none focus:border-indigo-600"
+                />
+                <button
+                  onClick={handleSendContactMessage}
+                  className="mt-3 w-full bg-indigo-600 py-3 rounded-2xl font-black text-sm hover:bg-indigo-500 transition-colors"
+                >
+                  Send to Support
+                </button>
+              </div>
+            </div>
           </section>
         )}
       </main>
@@ -897,7 +1255,7 @@ export default function App() {
               </div>
 
               <div>
-                <label className="text-[10px] font-black text-slate-500 uppercase block mb-4">Set Your Stake (V-Coins)</label>
+                <label className="text-[10px] font-black text-slate-500 uppercase block mb-4">Set Your Stake (₦)</label>
                 <input 
                   type="number" value={betAmount} onChange={(e) => setBetAmount(e.target.value)}
                   className="w-full bg-slate-950 border-2 border-slate-800 rounded-3xl py-8 px-8 text-4xl font-black text-white focus:outline-none focus:border-indigo-600"
@@ -950,7 +1308,7 @@ export default function App() {
 
               <div className="bg-slate-950 border border-slate-800 rounded-2xl p-4">
                 <p className="text-xs text-slate-400 font-bold mb-1">Wallet Balance</p>
-                <p className="text-2xl font-black">${user.balance.toLocaleString()}</p>
+                <p className="text-2xl font-black">{formatNaira(user.balance)}</p>
               </div>
             </div>
 
@@ -988,25 +1346,6 @@ export default function App() {
                   className="w-full bg-slate-950 border-2 border-slate-800 rounded-2xl py-3 px-4 text-sm font-bold text-white focus:outline-none focus:border-indigo-600"
                 />
               </div>
-
-              <div className="bg-slate-950 border border-slate-800 rounded-2xl p-4">
-                <p className="text-[10px] font-black text-slate-500 uppercase mb-2">Friend Invite Link</p>
-                <p className="text-xs text-slate-300 break-all">{generateInviteLink(displayNameDraft, inviteToken)}</p>
-                <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <button
-                    onClick={handleGenerateNewInvite}
-                    className="bg-slate-800 py-3 rounded-xl font-black text-xs hover:bg-slate-700 transition-colors"
-                  >
-                    Generate New Link
-                  </button>
-                  <button
-                    onClick={handleCopyInvite}
-                    className="bg-indigo-600 py-3 rounded-xl font-black text-xs hover:bg-indigo-500 transition-colors"
-                  >
-                    {inviteCopied ? 'Copied!' : 'Copy Link'}
-                  </button>
-                </div>
-              </div>
             </div>
 
             <div className="mt-8 flex gap-3">
@@ -1022,6 +1361,63 @@ export default function App() {
               >
                 Save Name
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showIncomingInviteModal && incomingInvite && (
+        <div className="fixed inset-0 z-[140] flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-slate-950/90 backdrop-blur-md" onClick={handleDeclineIncomingInvite}></div>
+          <div className="relative bg-slate-900 border border-slate-800 w-full max-w-md rounded-[2.5rem] shadow-2xl p-8">
+            <h3 className="text-2xl font-black mb-2">Friend <span className="text-indigo-500">Invite</span></h3>
+            <p className="text-sm text-slate-300 font-bold mb-6">{decodeURIComponent(incomingInvite.name)} sent you a friend request link.</p>
+
+            <div className="flex gap-3">
+              <button
+                onClick={handleDeclineIncomingInvite}
+                className="flex-1 bg-slate-800 py-3 rounded-xl font-black text-xs hover:bg-slate-700 transition-colors"
+              >
+                Decline
+              </button>
+              <button
+                onClick={handleAcceptIncomingInvite}
+                className="flex-1 bg-indigo-600 py-3 rounded-xl font-black text-xs hover:bg-indigo-500 transition-colors"
+              >
+                Accept
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showDuelInviteModal && (
+        <div className="fixed inset-0 z-[141] flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-slate-950/90 backdrop-blur-md" onClick={closeDuelInviteModal}></div>
+          <div className="relative bg-slate-900 border border-slate-800 w-full max-w-md rounded-[2.5rem] shadow-2xl p-8">
+            <div className="flex justify-between items-center mb-6">
+              <h3 className="text-2xl font-black">Bet with <span className="text-indigo-500">Friend</span></h3>
+              <button onClick={closeDuelInviteModal} className="w-10 h-10 rounded-xl bg-slate-800 flex items-center justify-center"><i className="fa-solid fa-x"></i></button>
+            </div>
+
+            <p className="text-xs font-bold text-slate-400 mb-4">Select a friend to join this specific duel.</p>
+            <div className="space-y-2 max-h-72 overflow-y-auto custom-scrollbar pr-1">
+              {friends.map((friend) => (
+                <button
+                  key={friend.id}
+                  onClick={() => handleInviteFriendToDuel(friend)}
+                  className="w-full flex items-center gap-3 bg-slate-950 border border-slate-800 rounded-2xl p-3 hover:border-indigo-500/40 transition-all"
+                >
+                  <img src={friend.avatar} className="w-10 h-10 rounded-full" />
+                  <div className="min-w-0 text-left">
+                    <p className="text-sm font-black truncate">{friend.name}</p>
+                    <p className="text-[10px] text-slate-500 truncate">Tap to invite to this duel</p>
+                  </div>
+                </button>
+              ))}
+              {friends.length === 0 && (
+                <p className="text-xs text-slate-500 font-bold">No friends available. Add friends first in the Friends section.</p>
+              )}
             </div>
           </div>
         </div>
@@ -1043,7 +1439,7 @@ export default function App() {
                   onClick={() => setCashAmountDraft(String(amount))}
                   className={`py-2 rounded-xl text-xs font-black border ${cashAmountDraft === String(amount) ? 'bg-indigo-600 border-indigo-500' : 'bg-slate-800 border-slate-700'}`}
                 >
-                  ${amount}
+                  ₦{amount.toLocaleString()}
                 </button>
               ))}
             </div>
